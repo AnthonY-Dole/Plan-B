@@ -31,6 +31,19 @@ describe('loadConfig', () => {
     expect(config.logLevel).toBe('debug');
   });
 
+  it('lit les favoris optionnels HOME_PLACE et WORK_PLACE', () => {
+    const config = loadConfig({
+      PRIM_API_KEY: 'cle',
+      HOME_PLACE: '  Châtelet  ',
+      WORK_PLACE: 'La Défense',
+    });
+    expect(config.homePlace).toBe('Châtelet');
+    expect(config.workPlace).toBe('La Défense');
+    const empty = loadConfig({ PRIM_API_KEY: 'cle', HOME_PLACE: '   ' });
+    expect(empty.homePlace).toBeUndefined();
+    expect(empty.workPlace).toBeUndefined();
+  });
+
   it('refuse une clé API absente ou vide', () => {
     for (const env of [{}, { PRIM_API_KEY: '   ' }]) {
       try {

@@ -2,7 +2,7 @@
 
 MCP server + REST API for public transport in Île-de-France (metro, RER, train, tram, bus), powered by the official **PRIM APIs** of Île-de-France Mobilités.
 
-It gives Claude (web, desktop, iPhone), Claude Code and any MCP client 6 tools: place search, traffic status, line status, real-time next departures, timetables and journey planning. The same features are available as a REST API for iOS Shortcuts and scripts.
+It gives Claude (web, desktop, iPhone), Claude Code and any MCP client 11 tools: place search, traffic status, line status, real-time next departures, timetables, last departures of the evening, journey planning with disruption alerts, a one-call trip brief, line stops, nearby departures and Vélib' stations. The same features are available as a REST API for iOS Shortcuts and scripts.
 
 > Unofficial project, not affiliated with Île-de-France Mobilités, RATP or SNCF. Data is provided under the [Licence Mobilité](https://prim.iledefrance-mobilites.fr/).
 
@@ -45,7 +45,7 @@ curl "http://localhost:3000/api/prochains-passages?station=Ch%C3%A2telet&ligne=M
 - **Claude Code (local)**: `claude mcp add --transport http planb http://localhost:3000/mcp`
 - **Claude on iPhone, web or Desktop**: deploy to Vercel first, then add `https://<your-project>.vercel.app/mcp` as a custom connector in Claude (Settings → Connectors). The mobile app needs a public HTTPS URL; it cannot reach `localhost`.
 
-Deployment and connector steps: [docs/deployment-vercel.md](docs/deployment-vercel.md) and [docs/mcp.md](docs/mcp.md).
+Deployment, protection and connector steps: [docs/deployment-vercel.md](docs/deployment-vercel.md) and [docs/mcp.md](docs/mcp.md).
 
 ## More documentation
 

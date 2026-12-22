@@ -8,7 +8,7 @@
 | `npm run build`                   | Compile TypeScript to `dist/` (`tsconfig.build.json`)     |
 | `npm start`                       | Run the production build (`node dist/index.js`)           |
 | `npm run typecheck`               | Strict TypeScript check (`tsc --noEmit`)                  |
-| `npm test`                        | Run the Vitest suite (110 tests, no PRIM key needed)      |
+| `npm test`                        | Run the Vitest suite (142 tests, no PRIM key needed)      |
 | `npm run test:watch`              | Tests in watch mode                                       |
 | `npm run lint`                    | ESLint (flat config, TypeScript + Prettier)               |
 | `npm run format` / `format:check` | Format / verify formatting with Prettier                  |
@@ -33,7 +33,7 @@ src/
     client.ts                   PrimClient: apikey, timeout, cache, in-flight coalescing, zod validation
     schemas.ts                  zod schemas for PRIM responses (SIRI, Navitia, disruptions bulk)
   schemas/
-    transport.ts                zod input schemas for all 6 tools (shared by REST and MCP)
+    transport.ts                zod input schemas for all 11 tools (shared by REST and MCP)
   services/
     transport.service.ts        Business logic: name resolution, PRIM calls, normalisation
   controllers/
@@ -42,7 +42,7 @@ src/
     rest.ts                     /health and /api/*
     mcp.ts                      Stateless Streamable HTTP MCP handler
   mcp/
-    server.ts                   createMcpServer + registers the 6 tools
+    server.ts                   createMcpServer + registers the 11 tools
     tools/                      One file per tool + result.ts (JSON/error MCP results)
   http/
     validation.ts               parseInput: zod → AppError VALIDATION_ERROR (400)
@@ -103,10 +103,10 @@ No other wiring is needed: the stateless MCP handler, Node server and Vercel ent
 
 ## Tests and quality
 
-- **110 Vitest tests** in 9 files, all using a fake PRIM `fetch` (no key needed):
-  - `tests/unit/cache.test.ts`, `config.test.ts`, `time.test.ts`, `prim-client.test.ts` (auth header, cache, concurrency coalescing, timeouts, 401/429/5xx mapping, invalid JSON/schema), `transport-service.test.ts` (line heuristics, all 6 tools, real SIRI shapes, pagination, stale departures, Navitia error mapping);
+- **142 Vitest tests** in 9 files, all using a fake PRIM/open-data `fetch` (no key needed):
+  - `tests/unit/cache.test.ts`, `config.test.ts`, `time.test.ts`, `prim-client.test.ts` (auth header, cache, concurrency coalescing, timeouts, 401/429/5xx mapping, invalid JSON/schema), `transport-service.test.ts` (line heuristics, all 11 tools, Vélib' estimates and stations, real SIRI shapes, pagination, stale departures, Navitia error mapping, itinerary alerts/options, last departures, line stops, nearby stops, favorites);
   - `tests/integration/rest.test.ts` (all endpoints, 400 validation, 404, 429→503, 401→502, CORS);
-  - `tests/integration/mcp-tools.test.ts` (MCP SDK client ↔ server in memory, 6 tools, `isError` cases, zod validation);
+  - `tests/integration/mcp-tools.test.ts` (MCP SDK client ↔ server in memory, 11 tools, `isError` cases, zod validation);
   - `tests/integration/mcp-http.test.ts` (stateless `/mcp`: initialize, tools/list, tools/call, 405, 406);
   - `tests/integration/serverless.test.ts` (Node listener from `getRequestListener`, the exact Vercel entry mechanism, serving REST and MCP).
 - **Strict TypeScript** (`strict`, `noUncheckedIndexedAccess`, `noUnusedLocals`, `verbatimModuleSyntax`, `NodeNext`), covering `src`, `api` and `tests`.

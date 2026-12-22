@@ -14,6 +14,11 @@ export function createRestRoutes(controller: TransportController): Hono {
   routes.get('/api/prochains-passages', controller.prochainsPassages);
   routes.get('/api/horaires', controller.horaires);
   routes.get('/api/itineraire', controller.itineraire);
+  routes.get('/api/brief-trajet', controller.briefTrajet);
+  routes.get('/api/derniers-departs', controller.derniersDeparts);
+  routes.get('/api/lignes/:ligne/arrets', controller.arretsLigne);
+  routes.get('/api/proches', controller.departsProches);
+  routes.get('/api/velib/proches', controller.velibProches);
 
   return routes;
 }

@@ -19,7 +19,7 @@ The repository is ready for Vercel:
    ```
 
 2. In Vercel: **Add New… → Project → Import** your repository.
-3. Framework Preset: **Other**. Root Directory: `./`. Build Command / Output Directory: leave defaults (Vercel installs dependencies and compiles `api/index.ts`; the `npm run build` script is harmless).
+3. Framework Preset: **Other** or **Hono** (both work). Root Directory: `./`. Build Command / Output Directory: leave defaults (Vercel installs dependencies and compiles `api/index.ts`; the `npm run build` script is harmless).
 4. In **Environment Variables**, add for Production (and Preview if wanted):
    - `PRIM_API_KEY` = your token (required)
    - optionally `PRIM_TIMEOUT_MS`, `CACHE_TTL_MS`, `LOG_LEVEL`
@@ -42,6 +42,13 @@ vercel --prod   # production deployment
 ```
 
 `.vercel/` is git-ignored.
+
+## Troubleshooting Claude connector
+
+- Opening `https://<your-project>.vercel.app/mcp` in a browser shows `Method Not Allowed: use POST on /mcp` — this is normal, MCP uses POST.
+- If Claude fails to connect and `curl https://<your-project>.vercel.app/health` returns a `302` redirect to `vercel.com/sso-api` or a `401 {"error":{"message":"Protected deployment"}}`, **Deployment Protection** is blocking Anthropic's servers. In Vercel: Project → Settings → Deployment Protection → disable **Vercel Authentication** (or set protection to Preview only) for Production, then redeploy.
+- Use the **production domain** shown in Project → Overview → Domains (e.g. `https://plan-xxxx.vercel.app/mcp`), not the hashed deployment URL (`plan-<hash>-<team>.vercel.app`) if protection remains enabled on preview deployments.
+- Make sure `PRIM_API_KEY` is set for the Production environment, then redeploy.
 
 ## Serverless notes
 

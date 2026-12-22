@@ -36,7 +36,16 @@ export function setupService(
     logger: silentLogger,
     now: () => now.getTime(),
   });
-  const service = new TransportService({ client, now: () => now, logger: silentLogger });
+  const service = new TransportService({
+    client,
+    now: () => now,
+    logger: silentLogger,
+    fetch: fake.fetch,
+    favorites: {
+      ...(config.homePlace ? { home: config.homePlace } : {}),
+      ...(config.workPlace ? { work: config.workPlace } : {}),
+    },
+  });
   return { service, client, fake, config, now };
 }
 
