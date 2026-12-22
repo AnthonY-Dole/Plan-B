@@ -179,6 +179,126 @@ describe('API REST Hono', () => {
     expect((await getJson<ErrorBody>(invalideRes)).error.code).toBe('UPSTREAM_BAD_RESPONSE');
   });
 
+  it('GET /api/derniers-departs, /api/lignes/:ligne/arrets, /api/proches et /api/brief-trajet', async () => {
+    const { app } = setupApp();
+    const last = await app.request(
+      '/api/derniers-departs?station=Ch%C3%A2telet&ligne=M1&date=2026-01-15T11:00:01',
+    );
+    expect(last.status).toBe(200);
+    const lastBody = await getJson<{ derniersDeparts: Array<{ heure: string }> }>(last);
+    expect(lastBody.derniersDeparts).toHaveLength(2);
+
+    const stops = await app.request('/api/lignes/M1/arrets');
+    expect(stops.status).toBe(200);
+    const stopsBody = await getJson<{ arrets: Array<{ nom: string }> }>(stops);
+    expect(stopsBody.arrets.map((a) => a.nom)).toEqual(['Argentine', 'Châtelet']);
+
+    const nearby = await app.request('/api/proches?lat=48.8584&lon=2.347&rayon=300&limite=3');
+    expect(nearby.status).toBe(200);
+    const nearbyBody = await getJson<{ arrets: unknown[]; passages: unknown[] }>(nearby);
+    expect(nearbyBody.arrets).toHaveLength(2);
+    expect(nearbyBody.passages).toHaveLength(3);
+
+    const brief = await app.request(
+      '/api/brief-trajet?depart=Ch%C3%A2telet&arrivee=La%20D%C3%A9fense&accessible=true&correspondancesMax=2&eviterBus=false',
+    );
+    expect(brief.status).toBe(200);
+    const briefBody = await getJson<{
+      itineraire: { dureeMinutes: number };
+      alertes: unknown[];
+    }>(brief);
+    expect(briefBody.itineraire.dureeMinutes).toBe(25);
+    expect(briefBody.alertes).toHaveLength(1);
+  });
+
+  it('valide les nouvelles entrées (booléens, bornes, favoris)', async () => {
+    const { app } = setupApp();
+    const invalid: Array<[string, string]> = [
+      ['/api/proches', 'lat'],
+      ['/api/proches?lat=200&lon=2.347', 'lat'],
+      ['/api/proches?lat=48.85&lon=2.347&rayon=10', 'rayon'],
+      ['/api/brief-trajet?depart=Ch%C3%A2telet', 'arrivee'],
+      [
+        '/api/itineraire?depart=Ch%C3%A2telet&arrivee=La%20D%C3%A9fense&correspondancesMax=9',
+        'correspondancesMax',
+      ],
+      ['/api/derniers-departs?station=Ch%C3%A2telet&date=25:99', 'date'],
+    ];
+    for (const [url, field] of invalid) {
+      const response = await app.request(url);
+      expect(response.status, url).toBe(400);
+      const body = await getJson<ErrorBody>(response);
+      expect(body.error.code).toBe('VALIDATION_ERROR');
+      expect(
+        body.error.details?.issues?.some((issue) => issue.champ === field),
+        url,
+      ).toBe(true);
+    }
+
+    const favorite = await app.request('/api/prochains-passages?station=domicile');
+    expect(favorite.status).toBe(400);
+    expect((await getJson<ErrorBody>(favorite)).error.message).toContain('HOME_PLACE');
+
+    const unknownLine = await app.request('/api/lignes/M99/arrets');
+    expect(unknownLine.status).toBe(404);
+  });
+
+  it('utilise les favoris HOME_PLACE / WORK_PLACE configurés', async () => {
+    const { app } = setupApp({}, { config: { homePlace: 'Châtelet', workPlace: 'La Défense' } });
+    const passages = await app.request('/api/prochains-passages?station=domicile&limite=2');
+    expect(passages.status).toBe(200);
+    expect(await passages.json()).toMatchObject({
+      arret: { id: 'stop_area:IDFM:42587', nom: 'Châtelet' },
+    });
+
+    const brief = await app.request('/api/brief-trajet?depart=domicile&arrivee=travail');
+    expect(brief.status).toBe(200);
+    const body = await getJson<{ depart: { nom: string }; arrivee: { nom: string } }>(brief);
+    expect(body.depart.nom).toBe('Châtelet');
+    expect(body.arrivee.nom).toBe('La Défense');
+  });
+
+  it('GET /api/velib/proches et option velib sur /api/itineraire et /api/brief-trajet', async () => {
+    const { app } = setupApp();
+    const velib = await app.request(
+      '/api/velib/proches?lat=48.8584&lon=2.347&rayon=300&besoin=bornes',
+    );
+    expect(velib.status).toBe(200);
+    const velibBody = await getJson<{ stations: Array<{ nom: string }> }>(velib);
+    expect(velibBody.stations.map((s) => s.nom)).toEqual(['Station vide', 'Halles - Bourdonnais']);
+
+    const itineraire = await app.request(
+      '/api/itineraire?depart=Ch%C3%A2telet&arrivee=La%20D%C3%A9fense&velib=true&limite=1',
+    );
+    expect(itineraire.status).toBe(200);
+    const itineraireBody = await getJson<{
+      velib: {
+        disponible: boolean;
+        stationDepart: { nom: string };
+        stationArrivee: { nom: string };
+      };
+    }>(itineraire);
+    expect(itineraireBody.velib).toMatchObject({
+      disponible: true,
+      stationDepart: { nom: 'Halles - Bourdonnais' },
+      stationArrivee: { nom: 'La Défense - Grande Arche' },
+    });
+
+    const brief = await app.request(
+      '/api/brief-trajet?depart=Ch%C3%A2telet&arrivee=La%20D%C3%A9fense&velib=true',
+    );
+    expect(brief.status).toBe(200);
+    expect(await brief.json()).toMatchObject({ velib: { disponible: true } });
+
+    const invalid = await app.request('/api/velib/proches?lat=48.85&lon=2.34&besoin=avion');
+    expect(invalid.status).toBe(400);
+    const invalidBody = await getJson<ErrorBody>(invalid);
+    expect(invalidBody.error.details?.issues?.some((issue) => issue.champ === 'besoin')).toBe(true);
+
+    const outOfRange = await app.request('/api/velib/proches?lat=48.85&lon=2.34&rayon=10');
+    expect(outOfRange.status).toBe(400);
+  });
+
   it('ajoute les en-têtes CORS', async () => {
     const { app } = setupApp();
     const response = await app.request('/health', { headers: { Origin: 'https://exemple.test' } });

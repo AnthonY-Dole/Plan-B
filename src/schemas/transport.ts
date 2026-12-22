@@ -88,33 +88,126 @@ export const horairesInput = z.object({
   limite: limit(50, 10).describe('Nombre maximum de départs retournés (1 à 50, défaut 10).'),
 });
 
-const arrivalFlag = z
-  .union([z.boolean(), z.enum(['true', 'false', '1', '0'])])
-  .optional()
-  .transform((value) => value === true || value === 'true' || value === '1');
+// Les booléens arrivent en vrai booléen (MCP) ou en texte (query REST) : normalisés par truthyFlag côté service.
+const flag = z.union([z.boolean(), z.enum(['true', 'false', '1', '0'])]).optional();
+
+const arrivalFlag = flag;
+
+const itineraireFields = {
+  depart: optionalText(150).describe(
+    'Point de départ : nom d’arrêt, adresse, lieu ou favori ("domicile", "travail").',
+  ),
+  arrivee: optionalText(150).describe(
+    'Point d’arrivée : nom d’arrêt, adresse, lieu ou favori ("domicile", "travail").',
+  ),
+  heure: dateTimeText
+    .optional()
+    .describe(
+      'Heure de départ (ou d’arrivée si arriverPar=true) : HH:mm, YYYY-MM-DDTHH:mm, ISO 8601 avec fuseau ou YYYYMMDDTHHMMSS. Défaut : maintenant.',
+    ),
+  arriverPar: arrivalFlag.describe(
+    'Si true, heure est l’heure d’arrivée souhaitée (nécessite heure). Défaut : false (départ à heure).',
+  ),
+  limite: limit(10, 3).describe('Nombre maximum d’itinéraires (1 à 10, défaut 3).'),
+  accessible: flag.describe(
+    'Si true, privilégie les trajets accessibles (PMR, paramètre wheelchair de Navitia). Défaut : false.',
+  ),
+  correspondancesMax: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(4)
+    .optional()
+    .describe('Nombre maximum de correspondances (0 à 4).'),
+  eviterBus: flag.describe(
+    'Si true, retire les itinéraires contenant un trajet en bus. Défaut : false.',
+  ),
+  velib: flag.describe(
+    "Si true, ajoute une option Vélib' (marche + vélo + marche, stations avec vélos/bornes disponibles) au résultat. Défaut : false.",
+  ),
+};
+
+const requireHeureForArrival = (value: {
+  arriverPar?: boolean | 'true' | 'false' | '1' | '0';
+  heure?: string;
+}) => {
+  const arriveBy =
+    value.arriverPar === true || value.arriverPar === 'true' || value.arriverPar === '1';
+  return !arriveBy || value.heure !== undefined;
+};
+
+const arrivalRefine = {
+  message: 'heure est requis quand arriverPar vaut true',
+  path: ['heure'],
+};
 
 export const itineraireInput = z
-  .object({
-    depart: optionalText(150).describe(
-      'Point de départ : nom d’arrêt, adresse ou lieu, ex. "Châtelet", "Tour Eiffel".',
+  .object(itineraireFields)
+  .refine(requireHeureForArrival, arrivalRefine);
+
+export const briefTrajetInput = z
+  .object(itineraireFields)
+  .omit({ limite: true })
+  .refine(requireHeureForArrival, arrivalRefine);
+
+export const derniersDepartsInput = z.object({
+  station: optionalText(100).describe(
+    'Nom de la station ou de l’arrêt, ex. "Châtelet", "Gare du Nord".',
+  ),
+  ligne: optionalText(50)
+    .optional()
+    .describe('Filtre optionnel sur une ligne, ex. "M1", "RER A", "Bus 38".'),
+  direction: optionalText(100)
+    .optional()
+    .describe('Filtre optionnel partiel sur la direction ou la destination.'),
+  date: dateTimeText
+    .optional()
+    .describe(
+      'Début de la recherche (soirée par défaut : aujourd’hui 20:00, ou maintenant si plus tard). YYYY-MM-DD seul = 20:00 heure de Paris ce jour-là.',
     ),
-    arrivee: optionalText(150).describe(
-      'Point d’arrivée : nom d’arrêt, adresse ou lieu, ex. "La Défense", "Opéra".',
+  limite: limit(50, 15).describe('Nombre maximum de derniers départs (1 à 50, défaut 15).'),
+});
+
+export const arretsLigneInput = z.object({
+  ligne: optionalText(50).describe(
+    'Ligne à inspecter, ex. "M1", "RER A", "Bus 38", "T3a" ou "line:IDFM:C01371".',
+  ),
+});
+
+export const departsProchesInput = z.object({
+  lat: z.coerce.number().min(-90).max(90).describe('Latitude WGS84 (ex. 48.8584).'),
+  lon: z.coerce.number().min(-180).max(180).describe('Longitude WGS84 (ex. 2.3470).'),
+  rayon: z.coerce
+    .number()
+    .int()
+    .min(50)
+    .max(1500)
+    .default(400)
+    .describe('Rayon de recherche en mètres (50 à 1500, défaut 400).'),
+  ligne: optionalText(50)
+    .optional()
+    .describe('Filtre optionnel sur une ligne, ex. "M1", "RER A", "Bus 38".'),
+  limite: limit(30, 8).describe('Nombre maximum de passages (1 à 30, défaut 8).'),
+});
+
+export const velibProchesInput = z.object({
+  lat: z.coerce.number().min(-90).max(90).describe('Latitude WGS84 (ex. 48.8584).'),
+  lon: z.coerce.number().min(-180).max(180).describe('Longitude WGS84 (ex. 2.3470).'),
+  rayon: z.coerce
+    .number()
+    .int()
+    .min(50)
+    .max(1500)
+    .default(400)
+    .describe('Rayon de recherche en mètres (50 à 1500, défaut 400).'),
+  besoin: z
+    .enum(['tous', 'velos', 'bornes'])
+    .default('tous')
+    .describe(
+      'Filtre : tous, velos (station où l’on peut prendre un vélo) ou bornes (station où l’on peut en déposer un).',
     ),
-    heure: dateTimeText
-      .optional()
-      .describe(
-        'Heure de départ (ou d’arrivée si arriverPar=true) : HH:mm, YYYY-MM-DDTHH:mm, ISO 8601 avec fuseau ou YYYYMMDDTHHMMSS. Défaut : maintenant.',
-      ),
-    arriverPar: arrivalFlag.describe(
-      'Si true, heure est l’heure d’arrivée souhaitée (nécessite heure). Défaut : false (départ à heure).',
-    ),
-    limite: limit(10, 3).describe('Nombre maximum d’itinéraires (1 à 10, défaut 3).'),
-  })
-  .refine((value) => !value.arriverPar || value.heure !== undefined, {
-    message: 'heure est requis quand arriverPar vaut true',
-    path: ['heure'],
-  });
+  limite: limit(30, 8).describe('Nombre maximum de stations (1 à 30, défaut 8).'),
+});
 
 export type RechercherLieuInput = z.infer<typeof rechercherLieuInput>;
 export type EtatTraficInput = z.infer<typeof etatTraficInput>;
@@ -122,3 +215,8 @@ export type EtatLigneInput = z.infer<typeof etatLigneInput>;
 export type ProchainsPassagesInput = z.infer<typeof prochainsPassagesInput>;
 export type HorairesInput = z.infer<typeof horairesInput>;
 export type ItineraireInput = z.infer<typeof itineraireInput>;
+export type BriefTrajetInput = z.infer<typeof briefTrajetInput>;
+export type DerniersDepartsInput = z.infer<typeof derniersDepartsInput>;
+export type ArretsLigneInput = z.infer<typeof arretsLigneInput>;
+export type DepartsProchesInput = z.infer<typeof departsProchesInput>;
+export type VelibProchesInput = z.infer<typeof velibProchesInput>;

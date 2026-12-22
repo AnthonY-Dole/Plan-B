@@ -31,7 +31,7 @@ describe('adaptateur serverless (getRequestListener)', () => {
       });
       expect(mcp.status).toBe(200);
       const mcpBody = (await mcp.json()) as { result: { tools: unknown[] } };
-      expect(mcpBody.result.tools).toHaveLength(6);
+      expect(mcpBody.result.tools).toHaveLength(11);
 
       const missing = await fetch(`${base}/api/inexistant`);
       expect(missing.status).toBe(404);

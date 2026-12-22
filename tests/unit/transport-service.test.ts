@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { AppError } from '../../src/lib/errors.js';
 import { detectMode, lineAliases } from '../../src/services/transport.service.js';
 import { jsonResponse } from '../helpers/fake-prim.js';
-import { buildVisits, ids, stopMonitoringResponse, stopVisit } from '../helpers/fixtures.js';
+import {
+  buildJourneys,
+  buildVisits,
+  ids,
+  stopMonitoringResponse,
+  stopVisit,
+} from '../helpers/fixtures.js';
 import { setupService } from '../helpers/setup.js';
 
 async function catchAppError(promise: Promise<unknown>): Promise<AppError> {
@@ -796,5 +802,551 @@ describe('itineraire', () => {
       service.itineraire({ depart: 'Châtelet', arrivee: 'Inconnu', arriverPar: false, limite: 3 }),
     );
     expect(poiOnly.code).toBe('NOT_FOUND');
+  });
+});
+
+describe('itineraire — alertes et options', () => {
+  it('ajoute les perturbations des lignes utilisées à chaque itinéraire', async () => {
+    const { service } = setupService();
+    const result = await service.itineraire({
+      depart: 'Châtelet',
+      arrivee: 'La Défense',
+      arriverPar: false,
+      limite: 3,
+    });
+    expect(result.alertesIndisponibles).toBeUndefined();
+    const first = result.itineraires[0]!;
+    expect(first.sections[1]).toMatchObject({
+      type: 'transport_public',
+      ligne: { id: ids.m1, code: 'M1' },
+    });
+    expect(first.alertes).toEqual([
+      {
+        ligne: { id: ids.m1, nom: 'Métro 1', code: 'M1' },
+        perturbations: [
+          { id: 'd1', titre: 'Trafic perturbé sur la ligne 1', gravite: 'perturbee' },
+        ],
+      },
+    ]);
+    const second = result.itineraires[1]!;
+    expect(second.alertes).toHaveLength(1);
+    expect(second.alertes[0]).toMatchObject({ ligne: { id: ids.rerA, nom: 'RER A', code: 'A' } });
+    expect(second.alertes[0]?.perturbations.map((p) => p.id)).toEqual(['d3']);
+  });
+
+  it('reste fonctionnel si les perturbations sont indisponibles', async () => {
+    const { service } = setupService({
+      '/disruptions_bulk/disruptions/v2': () => jsonResponse({}, 503),
+    });
+    const result = await service.itineraire({
+      depart: 'Châtelet',
+      arrivee: 'La Défense',
+      arriverPar: false,
+      limite: 3,
+    });
+    expect(result.itineraires).toHaveLength(2);
+    expect(result.itineraires[0]?.alertes).toEqual([]);
+    expect(result.alertesIndisponibles).toBe(true);
+  });
+
+  it('transmet accessible et correspondancesMax, et retire les trajets en bus avec eviterBus', async () => {
+    const busJourney = {
+      duration: 900,
+      departure_date_time: '20260115T111000',
+      arrival_date_time: '20260115T112500',
+      nb_transfers: 0,
+      status: 'steady',
+      sections: [
+        {
+          type: 'public_transport',
+          duration: 840,
+          departure_date_time: '20260115T111000',
+          arrival_date_time: '20260115T112400',
+          from: { name: 'Châtelet' },
+          to: { name: 'La Défense' },
+          display_informations: {
+            code: '38',
+            name: 'Bus 38',
+            direction: 'La Défense',
+            physical_mode: 'Bus',
+            commercial_mode: 'Bus',
+          },
+          links: [{ type: 'line', id: 'line:IDFM:C00038' }],
+        },
+      ],
+    };
+    const { service, fake } = setupService({
+      '/v2/navitia/journeys': () => ({
+        journeys: [busJourney, ...buildJourneys().journeys],
+      }),
+    });
+    const result = await service.itineraire({
+      depart: 'Châtelet',
+      arrivee: 'La Défense',
+      arriverPar: false,
+      limite: 3,
+      accessible: true,
+      correspondancesMax: 1,
+      eviterBus: true,
+    });
+    const call = fake.calls.find((c) => c.path === '/v2/navitia/journeys')!;
+    expect(call.params.get('wheelchair')).toBe('true');
+    expect(call.params.get('max_nb_transfers')).toBe('1');
+    expect(call.params.get('count')).toBe('12');
+    expect(result.itineraires).toHaveLength(2);
+    expect(
+      result.itineraires.some((i) => i.sections.some((s) => 'mode' in s && s.mode === 'bus')),
+    ).toBe(false);
+    expect(result.itineraires[1]?.alertes[0]?.ligne.id).toBe(ids.rerA);
+
+    const plain = setupService();
+    await plain.service.itineraire({
+      depart: 'Châtelet',
+      arrivee: 'La Défense',
+      arriverPar: false,
+      limite: 3,
+    });
+    const plainCall = plain.fake.calls.find((c) => c.path === '/v2/navitia/journeys')!;
+    expect(plainCall.params.has('wheelchair')).toBe(false);
+    expect(plainCall.params.has('max_nb_transfers')).toBe(false);
+    expect(plainCall.params.has('count')).toBe(false);
+  });
+
+  it('briefTrajet retourne le meilleur itinéraire et ses alertes', async () => {
+    const { service } = setupService();
+    const result = await service.briefTrajet({ depart: 'Châtelet', arrivee: 'La Défense' });
+    expect(result.itineraire.dureeMinutes).toBe(25);
+    expect(result.alertes).toHaveLength(1);
+    expect(result.alertes[0]?.perturbations[0]?.id).toBe('d1');
+  });
+});
+
+describe('favoris domicile / travail', () => {
+  const favorites = { homePlace: 'Châtelet', workPlace: 'La Défense' };
+
+  it('résout "domicile" et "travail" dans les arrêts et les itinéraires', async () => {
+    const { service } = setupService({}, { config: favorites });
+    const passages = await service.prochainsPassages({ station: 'domicile', limite: 6 });
+    expect(passages.arret).toEqual({ id: ids.chatelet, nom: 'Châtelet' });
+
+    const trajet = await service.briefTrajet({ depart: 'domicile', arrivee: 'travail' });
+    expect(trajet.depart.nom).toBe('Châtelet');
+    expect(trajet.arrivee.nom).toBe('La Défense');
+  });
+
+  it('renvoie VALIDATION_ERROR si le favori n’est pas configuré', async () => {
+    const { service } = setupService();
+    const home = await catchAppError(service.prochainsPassages({ station: 'domicile', limite: 6 }));
+    expect(home.code).toBe('VALIDATION_ERROR');
+    expect(home.message).toContain('HOME_PLACE');
+
+    const work = await catchAppError(
+      service.briefTrajet({ depart: 'Châtelet', arrivee: 'travail' }),
+    );
+    expect(work.code).toBe('VALIDATION_ERROR');
+    expect(work.message).toContain('WORK_PLACE');
+  });
+});
+
+describe('derniersDeparts', () => {
+  it('retourne le dernier départ par ligne et direction, du plus tard au plus tôt', async () => {
+    const { service, fake } = setupService();
+    const result = await service.derniersDeparts({
+      station: 'Châtelet',
+      ligne: 'M1',
+      date: '2026-01-15T11:00:01',
+      limite: 15,
+    });
+    expect(result.debut).toBe('2026-01-15T11:00:01+01:00');
+    expect(result.fin).toBe('2026-01-15T19:00:01+01:00');
+    expect(result.derniersDeparts.map((d) => [d.direction, d.heure])).toEqual([
+      ['La Défense', '2026-01-15T11:09:00+01:00'],
+      ['Château de Vincennes', '2026-01-15T11:07:00+01:00'],
+    ]);
+    const call = fake.calls.find((c) => c.path.endsWith('/stop_schedules'))!;
+    expect(call.params.get('duration')).toBe('28800');
+    expect(call.params.get('items_per_schedule')).toBe('300');
+  });
+
+  it('sans ligne : une entrée par ligne et direction, filtre direction, temps réel remonté', async () => {
+    const { service } = setupService();
+    const all = await service.derniersDeparts({
+      station: 'Châtelet',
+      date: '2026-01-15T11:00:01',
+      limite: 50,
+    });
+    expect(all.derniersDeparts).toHaveLength(4);
+    const rerB = all.derniersDeparts.find((d) => d.ligne.code === 'B')!;
+    expect(rerB.heure).toBe('2026-01-15T11:04:00+01:00');
+    expect(rerB.heureTheorique).toBe('2026-01-15T11:03:00+01:00');
+    expect(rerB.tempsReel).toBe(true);
+
+    const direction = await service.derniersDeparts({
+      station: 'Châtelet',
+      direction: 'vincennes',
+      date: '2026-01-15T11:00:01',
+      limite: 50,
+    });
+    expect(direction.derniersDeparts.map((d) => d.direction)).toEqual(['Château de Vincennes']);
+  });
+
+  it('par défaut, cherche à partir de 20:00 heure de Paris (ou maintenant si plus tard)', async () => {
+    const { service } = setupService();
+    const early = await service.derniersDeparts({ station: 'Châtelet', limite: 15 });
+    expect(early.debut).toBe('2026-01-15T20:00:00+01:00');
+    expect(early.fin).toBe('2026-01-16T04:00:00+01:00');
+    expect(early.derniersDeparts).toEqual([]);
+    expect(early.message).toContain('Aucun dernier départ');
+
+    const late = setupService({}, { now: new Date('2026-01-15T20:30:00Z') });
+    const evening = await late.service.derniersDeparts({ station: 'Châtelet', limite: 15 });
+    expect(evening.debut).toBe('2026-01-15T21:30:00+01:00');
+    // Plafonné à 05:00 pour ne pas renvoyer les premiers trains du lendemain.
+    expect(evening.fin).toBe('2026-01-16T05:00:00+01:00');
+  });
+
+  it('refuse une date passée et gère les erreurs Navitia', async () => {
+    const { service } = setupService();
+    const error = await catchAppError(
+      service.derniersDeparts({ station: 'Châtelet', date: '2026-01-14', limite: 15 }),
+    );
+    expect(error.code).toBe('VALIDATION_ERROR');
+
+    const noDeparture = setupService({
+      '/v2/navitia/stop_areas/stop_area:IDFM:42587/stop_schedules': () =>
+        jsonResponse({ error: { id: 'no_departure_this_day' } }, 400),
+    });
+    const result = await noDeparture.service.derniersDeparts({
+      station: 'Châtelet',
+      date: '2026-01-15T11:00:01',
+      limite: 15,
+    });
+    expect(result.derniersDeparts).toEqual([]);
+    expect(result.message).toContain('no_departure_this_day');
+  });
+});
+
+describe('arretsLigne', () => {
+  it('retourne les arrêts desservis, triés par nom et avec coordonnées', async () => {
+    const { service, fake } = setupService();
+    const result = await service.arretsLigne({ ligne: 'M1' });
+    expect(result.ligne.id).toBe(ids.m1);
+    expect(result.arrets).toEqual([
+      {
+        id: 'stop_area:IDFM:71348',
+        nom: 'Argentine',
+        coordonnees: { lat: 48.875613, lon: 2.289402 },
+      },
+      { id: 'stop_area:IDFM:22087', nom: 'Châtelet', coordonnees: { lat: 48.859, lon: 2.348 } },
+    ]);
+    const call = fake.calls.find((c) => c.path.includes('/lines/'))!;
+    expect(call.path).toBe('/v2/navitia/lines/line:IDFM:C01371/stop_areas');
+    expect(call.params.get('count')).toBe('1000');
+  });
+
+  it('mappe unknown_object en NOT_FOUND et gère les coordonnées absentes', async () => {
+    const unknown = setupService({
+      '/v2/navitia/lines/line:IDFM:C01371/stop_areas': () =>
+        jsonResponse({ error: { id: 'unknown_object' } }, 404),
+    });
+    const error = await catchAppError(unknown.service.arretsLigne({ ligne: 'M1' }));
+    expect(error.code).toBe('NOT_FOUND');
+
+    const noCoord = setupService({
+      '/v2/navitia/lines/line:IDFM:C01371/stop_areas': () => ({
+        stop_areas: [{ id: 'stop_area:IDFM:1', label: 'Sans nom' }],
+      }),
+    });
+    const result = await noCoord.service.arretsLigne({ ligne: 'M1' });
+    expect(result.arrets).toEqual([{ id: 'stop_area:IDFM:1', nom: 'Sans nom', coordonnees: null }]);
+  });
+});
+
+describe('departsProches', () => {
+  const byMonitoringRef = (url: URL) => {
+    const ref = url.searchParams.get('MonitoringRef') ?? '';
+    if (ref.includes('42587')) {
+      return stopMonitoringResponse([
+        stopVisit({
+          lineCode: 'C01371',
+          lineName: 'M1',
+          direction: 'La Défense',
+          aimed: '2026-01-15T10:03:00Z',
+          expected: '2026-01-15T10:05:00Z',
+          status: 'delayed',
+        }),
+      ]);
+    }
+    return stopMonitoringResponse([
+      stopVisit({
+        lineCode: 'C01742',
+        lineName: 'A',
+        direction: 'Saint-Germain-en-Laye',
+        aimed: '2026-01-15T10:02:00Z',
+        status: 'onTime',
+      }),
+      stopVisit({
+        lineCode: 'C01371',
+        lineName: 'M1',
+        direction: 'Château de Vincennes',
+        aimed: '2026-01-15T10:07:00Z',
+        status: 'onTime',
+      }),
+    ]);
+  };
+
+  it('trouve les arrêts proches, interroge le temps réel et fusionne les passages triés', async () => {
+    const { service, fake } = setupService({ '/stop-monitoring': byMonitoringRef });
+    const result = await service.departsProches({
+      lat: 48.8584,
+      lon: 2.347,
+      rayon: 400,
+      limite: 8,
+    });
+    expect(result.arrets).toHaveLength(2);
+    expect(result.arrets[0]).toMatchObject({ id: 'stop_area:IDFM:42587', nom: 'Châtelet' });
+    expect(result.arrets[0]!.distanceMetres).toBeLessThan(result.arrets[1]!.distanceMetres);
+    expect(result.passages.map((p) => `${p.arret.nom}|${p.direction}|${p.heurePrevue}`)).toEqual([
+      'Châtelet - Les Halles|Saint-Germain-en-Laye|2026-01-15T11:02:00+01:00',
+      'Châtelet|La Défense|2026-01-15T11:05:00+01:00',
+      'Châtelet - Les Halles|Château de Vincennes|2026-01-15T11:07:00+01:00',
+    ]);
+    const ods = fake.calls.find((c) => c.path === '/ods/arrets')!;
+    expect(ods.params.get('where')).toBe(
+      "within_distance(arrgeopoint,geom'POINT(2.347 48.8584)',400m)",
+    );
+    expect(ods.params.get('limit')).toBe('100');
+    const siri = fake.calls.filter((c) => c.path === '/stop-monitoring');
+    expect(siri.map((c) => c.params.get('MonitoringRef')).sort()).toEqual([
+      'STIF:StopArea:SP:42587:',
+      'STIF:StopArea:SP:99999:',
+    ]);
+    expect(siri.every((c) => !c.params.has('LineRef'))).toBe(true);
+  });
+
+  it('filtre sur une ligne et transmet LineRef à SIRI', async () => {
+    const { service, fake } = setupService({ '/stop-monitoring': byMonitoringRef });
+    const result = await service.departsProches({
+      lat: 48.8584,
+      lon: 2.347,
+      rayon: 400,
+      ligne: 'M1',
+      limite: 8,
+    });
+    expect(result.ligne?.id).toBe(ids.m1);
+    expect(result.passages.map((p) => `${p.arret.nom}|${p.direction}`)).toEqual([
+      'Châtelet|La Défense',
+      'Châtelet - Les Halles|Château de Vincennes',
+    ]);
+    const siri = fake.calls.filter((c) => c.path === '/stop-monitoring');
+    expect(siri.every((c) => c.params.get('LineRef') === 'STIF:Line::C01371:')).toBe(true);
+  });
+
+  it('respecte la limite, gère l’absence d’arrêt et un arrêt SIRI en échec', async () => {
+    const { service } = setupService({ '/stop-monitoring': byMonitoringRef });
+    const limited = await service.departsProches({
+      lat: 48.8584,
+      lon: 2.347,
+      rayon: 400,
+      limite: 1,
+    });
+    expect(limited.passages).toHaveLength(1);
+
+    const none = setupService({ '/ods/arrets': () => ({ results: [] }) });
+    const empty = await none.service.departsProches({
+      lat: 48.8584,
+      lon: 2.347,
+      rayon: 200,
+      limite: 5,
+    });
+    expect(empty.arrets).toEqual([]);
+    expect(empty.passages).toEqual([]);
+    expect(empty.message).toContain('Aucun arrêt');
+
+    const partial = setupService({
+      '/stop-monitoring': (url) => {
+        if ((url.searchParams.get('MonitoringRef') ?? '').includes('99999')) {
+          return jsonResponse({ error: { id: 'boom' } }, 503);
+        }
+        return byMonitoringRef(url);
+      },
+    });
+    const half = await partial.service.departsProches({
+      lat: 48.8584,
+      lon: 2.347,
+      rayon: 400,
+      limite: 8,
+    });
+    expect(half.arrets).toHaveLength(2);
+    expect(half.passages).toHaveLength(1);
+    expect(half.passages[0]?.arret.nom).toBe('Châtelet');
+  });
+
+  it('mappe une panne du référentiel ouvert en UPSTREAM_UNAVAILABLE', async () => {
+    const { service } = setupService({ '/ods/arrets': () => jsonResponse({}, 503) });
+    const error = await catchAppError(
+      service.departsProches({ lat: 48.8584, lon: 2.347, rayon: 400, limite: 8 }),
+    );
+    expect(error.code).toBe('UPSTREAM_UNAVAILABLE');
+  });
+});
+
+describe('velibProches', () => {
+  it('retourne les stations proches triées par distance avec leur disponibilité', async () => {
+    const { service, fake } = setupService();
+    const result = await service.velibProches({
+      lat: 48.8584,
+      lon: 2.347,
+      rayon: 300,
+      besoin: 'tous',
+      limite: 8,
+    });
+    // Station fermée ignorée, stations de La Défense hors rayon.
+    expect(result.stations.map((s) => s.nom)).toEqual(['Station vide', 'Halles - Bourdonnais']);
+    const halles = result.stations.find((s) => s.id === '1021')!;
+    expect(halles).toMatchObject({
+      velosDisponibles: 18,
+      velosMecaniques: 15,
+      velosElectriques: 3,
+      bornesDisponibles: 1,
+      capacite: 20,
+      locationPossible: true,
+      retourPossible: true,
+      derniereMaj: '2026-01-15T10:59:00+01:00',
+    });
+    expect(result.stations[0]).toMatchObject({
+      id: '3003',
+      velosDisponibles: 0,
+      bornesDisponibles: 20,
+      locationPossible: false,
+      retourPossible: true,
+    });
+    expect(result.stations[0]!.distanceMetres).toBeLessThan(halles.distanceMetres);
+    const call = fake.calls.find((c) => c.path === '/ods/velib')!;
+    expect(call.params.get('where')).toBe(
+      "within_distance(coordonnees_geo,geom'POINT(2.347 48.8584)',300m)",
+    );
+  });
+
+  it('filtre selon le besoin (velos / bornes), la limite, et gère une liste vide', async () => {
+    const { service } = setupService();
+    const velos = await service.velibProches({
+      lat: 48.8584,
+      lon: 2.347,
+      rayon: 300,
+      besoin: 'velos',
+      limite: 8,
+    });
+    expect(velos.stations.map((s) => s.nom)).toEqual(['Halles - Bourdonnais']);
+
+    const bornes = await service.velibProches({
+      lat: 48.8584,
+      lon: 2.347,
+      rayon: 300,
+      besoin: 'bornes',
+      limite: 1,
+    });
+    expect(bornes.stations.map((s) => s.nom)).toEqual(['Station vide']);
+
+    const none = setupService({ '/ods/velib': () => ({ results: [] }) });
+    const empty = await none.service.velibProches({
+      lat: 48.8584,
+      lon: 2.347,
+      rayon: 200,
+      besoin: 'tous',
+      limite: 8,
+    });
+    expect(empty.stations).toEqual([]);
+    expect(empty.message).toContain('Aucune station');
+  });
+
+  it('mappe une panne du référentiel Vélib’ en UPSTREAM_UNAVAILABLE', async () => {
+    const { service } = setupService({ '/ods/velib': () => jsonResponse({}, 503) });
+    const error = await catchAppError(
+      service.velibProches({ lat: 48.8584, lon: 2.347, rayon: 300, besoin: 'tous', limite: 8 }),
+    );
+    expect(error.code).toBe('UPSTREAM_UNAVAILABLE');
+  });
+});
+
+describe('itineraire avec velib=true', () => {
+  it('ajoute une option Vélib (stations départ/arrivée + estimation) sans changer les itinéraires', async () => {
+    const { service, fake } = setupService();
+    const result = await service.itineraire({
+      depart: 'Châtelet',
+      arrivee: 'La Défense',
+      arriverPar: false,
+      limite: 3,
+      velib: true,
+    });
+    expect(result.itineraires).toHaveLength(2);
+    expect(result.velib).toMatchObject({
+      disponible: true,
+      stationDepart: { id: '1021', nom: 'Halles - Bourdonnais', velosDisponibles: 18 },
+      stationArrivee: { id: '2002', nom: 'La Défense - Grande Arche', bornesDisponibles: 8 },
+    });
+    if (result.velib?.disponible) {
+      expect(result.velib.dureeEstimeeMinutes).toBe(
+        result.velib.marcheMinutes + result.velib.veloMinutes,
+      );
+      expect(result.velib.marcheMinutes).toBe(
+        result.velib.stationDepart.marcheMinutes + result.velib.stationArrivee.marcheMinutes,
+      );
+      expect(result.velib.distanceVeloMetres).toBeGreaterThan(0);
+    }
+
+    const odsCalls = fake.calls.filter((c) => c.path === '/ods/velib');
+    expect(odsCalls).toHaveLength(2);
+    expect(odsCalls.map((c) => c.params.get('where')).sort()).toEqual([
+      "within_distance(coordonnees_geo,geom'POINT(2.2379 48.8918)',800m)",
+      "within_distance(coordonnees_geo,geom'POINT(2.347 48.8585)',800m)",
+    ]);
+
+    const plain = setupService();
+    const withoutVelib = await plain.service.itineraire({
+      depart: 'Châtelet',
+      arrivee: 'La Défense',
+      arriverPar: false,
+      limite: 3,
+    });
+    expect(withoutVelib.velib).toBeUndefined();
+    expect(plain.fake.calls.some((c) => c.path === '/ods/velib')).toBe(false);
+  });
+
+  it('signale une option indisponible si aucune station ou si le référentiel tombe (sans casser le trajet)', async () => {
+    const noStation = setupService({ '/ods/velib': () => ({ results: [] }) });
+    const none = await noStation.service.itineraire({
+      depart: 'Châtelet',
+      arrivee: 'La Défense',
+      arriverPar: false,
+      limite: 3,
+      velib: true,
+    });
+    expect(none.itineraires).toHaveLength(2);
+    expect(none.velib).toMatchObject({ disponible: false });
+    expect(none.velib && 'message' in none.velib ? none.velib.message : '').toContain(
+      'Aucune station',
+    );
+
+    const down = setupService({ '/ods/velib': () => jsonResponse({}, 503) });
+    const unavailable = await down.service.itineraire({
+      depart: 'Châtelet',
+      arrivee: 'La Défense',
+      arriverPar: false,
+      limite: 3,
+      velib: true,
+    });
+    expect(unavailable.itineraires).toHaveLength(2);
+    expect(unavailable.velib).toMatchObject({
+      disponible: false,
+      message: expect.stringContaining('indisponibles'),
+    });
+
+    const brief = await down.service.briefTrajet({
+      depart: 'Châtelet',
+      arrivee: 'La Défense',
+      velib: true,
+    });
+    expect(brief.velib).toMatchObject({ disponible: false });
   });
 });

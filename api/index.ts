@@ -3,8 +3,8 @@ import { getRequestListener } from '@hono/node-server';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config.js';
 
-// Vercel serverless entry point: all routes are rewritten to /api (see vercel.json).
-// getRequestListener bridges Node's IncomingMessage/ServerResponse to Hono's fetch handler.
+// Point d'entrée serverless Vercel : toutes les routes sont réécrites vers /api (voir vercel.json).
+// getRequestListener fait le pont entre IncomingMessage/ServerResponse de Node et le handler fetch de Hono.
 const listener = (() => {
   try {
     const { app } = createApp({ config: loadConfig() });

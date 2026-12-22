@@ -13,6 +13,8 @@ const envSchema = z.object({
   PRIM_TIMEOUT_MS: z.coerce.number().int().min(100).max(60000).default(8000),
   CACHE_TTL_MS: z.coerce.number().int().min(0).max(86_400_000).default(30000),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+  HOME_PLACE: z.string().trim().optional(),
+  WORK_PLACE: z.string().trim().optional(),
 });
 
 export interface Config {
@@ -22,6 +24,9 @@ export interface Config {
   primTimeoutMs: number;
   cacheTtlMs: number;
   logLevel: LogLevel;
+  /** Favoris optionnels : utilisables comme "domicile" / "travail" dans les outils. */
+  homePlace?: string;
+  workPlace?: string;
 }
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
@@ -41,5 +46,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     primTimeoutMs: data.PRIM_TIMEOUT_MS,
     cacheTtlMs: data.CACHE_TTL_MS,
     logLevel: data.LOG_LEVEL,
+    ...(data.HOME_PLACE ? { homePlace: data.HOME_PLACE } : {}),
+    ...(data.WORK_PLACE ? { workPlace: data.WORK_PLACE } : {}),
   };
 }

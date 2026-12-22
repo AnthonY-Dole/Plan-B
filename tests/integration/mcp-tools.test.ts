@@ -31,16 +31,21 @@ async function callTool(client: Client, name: string, args: Record<string, unkno
 }
 
 describe('outils MCP (client ↔ serveur en mémoire)', () => {
-  it('expose les 6 outils documentés avec un schéma d’entrée', async () => {
+  it('expose les 11 outils documentés avec un schéma d’entrée', async () => {
     const { client, close } = await connectClient();
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
+      'arrets_ligne',
+      'brief_trajet',
+      'departs_proches',
+      'derniers_departs',
       'etat_ligne',
       'etat_trafic',
       'horaires',
       'itineraire',
       'prochains_passages',
       'rechercher_lieu',
+      'velib_proches',
     ]);
     for (const tool of tools) {
       expect(tool.description?.length ?? 0).toBeGreaterThan(80);
@@ -155,6 +160,93 @@ describe('outils MCP (client ↔ serveur en mémoire)', () => {
     expect((parseResult(trafic) as { erreur: { code: string } }).erreur.code).toBe(
       'UPSTREAM_RATE_LIMITED',
     );
+    await close();
+  });
+
+  it('derniers_departs', async () => {
+    const { client, close } = await connectClient();
+    const result = await callTool(client, 'derniers_departs', {
+      station: 'Châtelet',
+      ligne: 'M1',
+      date: '2026-01-15T11:00:01',
+    });
+    const data = parseResult(result) as {
+      derniersDeparts: Array<{ heure: string; direction: string }>;
+    };
+    expect(data.derniersDeparts.map((d) => d.heure)).toEqual([
+      '2026-01-15T11:09:00+01:00',
+      '2026-01-15T11:07:00+01:00',
+    ]);
+    await close();
+  });
+
+  it('arrets_ligne', async () => {
+    const { client, close } = await connectClient();
+    const result = await callTool(client, 'arrets_ligne', { ligne: 'M1' });
+    const data = parseResult(result) as { arrets: Array<{ nom: string }> };
+    expect(data.arrets.map((a) => a.nom)).toEqual(['Argentine', 'Châtelet']);
+    await close();
+  });
+
+  it('departs_proches', async () => {
+    const { client, close } = await connectClient();
+    const result = await callTool(client, 'departs_proches', {
+      lat: 48.8584,
+      lon: 2.347,
+      rayon: 300,
+      limite: 3,
+    });
+    const data = parseResult(result) as {
+      arrets: Array<{ id: string }>;
+      passages: Array<{ arret: { nom: string } }>;
+    };
+    expect(data.arrets[0]?.id).toBe('stop_area:IDFM:42587');
+    expect(data.passages).toHaveLength(3);
+    await close();
+  });
+
+  it('brief_trajet', async () => {
+    const { client, close } = await connectClient();
+    const result = await callTool(client, 'brief_trajet', {
+      depart: 'Châtelet',
+      arrivee: 'La Défense',
+    });
+    const data = parseResult(result) as {
+      itineraire: { dureeMinutes: number; alertes: unknown[] };
+      alertes: unknown[];
+    };
+    expect(data.itineraire.dureeMinutes).toBe(25);
+    expect(data.alertes).toHaveLength(1);
+    await close();
+  });
+
+  it('velib_proches', async () => {
+    const { client, close } = await connectClient();
+    const result = await callTool(client, 'velib_proches', {
+      lat: 48.8584,
+      lon: 2.347,
+      rayon: 300,
+      besoin: 'velos',
+    });
+    const data = parseResult(result) as {
+      stations: Array<{ id: string; velosDisponibles: number }>;
+    };
+    expect(data.stations).toHaveLength(1);
+    expect(data.stations[0]).toMatchObject({ id: '1021', velosDisponibles: 18 });
+    await close();
+  });
+
+  it('brief_trajet avec velib:true', async () => {
+    const { client, close } = await connectClient();
+    const result = await callTool(client, 'brief_trajet', {
+      depart: 'Châtelet',
+      arrivee: 'La Défense',
+      velib: true,
+    });
+    const data = parseResult(result) as {
+      velib: { disponible: boolean; stationDepart?: { id: string } };
+    };
+    expect(data.velib).toMatchObject({ disponible: true, stationDepart: { id: '1021' } });
     await close();
   });
 

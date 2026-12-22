@@ -41,7 +41,17 @@ export function createApp(deps: AppDependencies): PlanBApp {
     logger,
     now: () => now().getTime(),
   });
-  const service = new TransportService({ client, now, logger });
+  const service = new TransportService({
+    client,
+    now,
+    logger,
+    // Le référentiel ouvert des arrêts passe par le même fetch (remplaçable dans les tests).
+    fetch: deps.fetch,
+    favorites: {
+      ...(config.homePlace ? { home: config.homePlace } : {}),
+      ...(config.workPlace ? { work: config.workPlace } : {}),
+    },
+  });
   const controller = createTransportController(service);
 
   const app = new Hono();
