@@ -240,6 +240,16 @@ const sectionSchema = z.object({
   from: sectionPlaceSchema.optional().nullable(),
   to: sectionPlaceSchema.optional().nullable(),
   display_informations: displayInformationsSchema.optional().nullable(),
+  links: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        type: z.string().optional(),
+        rel: z.string().optional(),
+      }),
+    )
+    .optional()
+    .default([]),
 });
 
 const journeySchema = z.object({
@@ -298,8 +308,63 @@ export const stopSchedulesResponseSchema = z.object({
   stop_schedules: z.array(stopScheduleSchema).default([]),
 });
 
+/** Arrêts desservis par une ligne (Navitia /lines/{id}/stop_areas). */
+export const stopAreasResponseSchema = z.object({
+  stop_areas: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string().optional(),
+        label: z.string().optional(),
+        coord: coordSchema.optional().nullable(),
+      }),
+    )
+    .default([]),
+});
+
+/** Référentiel ouvert des arrêts IDFM (data.iledefrance-mobilites.fr, dataset "arrets"). */
+const odsId = z.union([z.string(), z.number()]).transform(String);
+
+export const nearbyStopsResponseSchema = z.object({
+  results: z
+    .array(
+      z.object({
+        arrid: odsId.optional(),
+        arrname: z.string(),
+        arrtype: z.string().optional(),
+        zdaid: odsId,
+        arrgeopoint: z.object({ lat: z.number(), lon: z.number() }),
+      }),
+    )
+    .default([]),
+});
+
 export type StopSchedulesResponse = z.infer<typeof stopSchedulesResponseSchema>;
 export type StopSchedule = z.infer<typeof stopScheduleSchema>;
+
+/** Référentiel ouvert des stations Vélib' Métropole (opendata.paris.fr). */
+const odsFlag = z.union([z.string(), z.boolean()]).optional().nullable();
+
+export const velibStationsResponseSchema = z.object({
+  results: z
+    .array(
+      z.object({
+        stationcode: odsId,
+        name: z.string(),
+        is_installed: odsFlag,
+        is_renting: odsFlag,
+        is_returning: odsFlag,
+        capacity: z.number().optional().nullable(),
+        numdocksavailable: z.number().optional().nullable(),
+        numbikesavailable: z.number().optional().nullable(),
+        mechanical: z.number().optional().nullable(),
+        ebike: z.number().optional().nullable(),
+        duedate: z.string().optional().nullable(),
+        coordonnees_geo: z.object({ lon: z.number(), lat: z.number() }),
+      }),
+    )
+    .default([]),
+});
 
 /** Corps d'erreur Navitia : { error: { id, message } } (ou variante à plat). */
 export const upstreamErrorSchema = z.union([

@@ -67,7 +67,7 @@ curl -s http://localhost:3000/mcp \
 
 ## Tools reference
 
-All tools validate their arguments with zod (visible in `tools/list`) and return the same JSON structures as the REST API described in [rest-api.md](rest-api.md).
+All tools validate their arguments with zod (visible in `tools/list`) and return the same JSON structures as the REST API described in [rest-api.md](rest-api.md). Where a place is expected, `domicile` / `travail` (and `home` / `work`) resolve to `HOME_PLACE` / `WORK_PLACE` when configured.
 
 ### `rechercher_lieu`
 
@@ -153,19 +153,103 @@ Returns `arret`, `ligne` (if filtered), `debut`, `dureeMinutes`, `horaires[]`, a
 
 Public transport (+ walking) journey planning between two places.
 
-| Argument     | Type         | Default  | Description                                                       |
-| ------------ | ------------ | -------- | ----------------------------------------------------------------- |
-| `depart`     | string       | required | Stop name, address or place                                       |
-| `arrivee`    | string       | required | Stop name, address or place                                       |
-| `heure`      | string       | now      | Departure time, or arrival time if `arriverPar=true`              |
-| `arriverPar` | boolean      | `false`  | If `true`, `heure` is required and means the desired arrival time |
-| `limite`     | integer 1–10 | `3`      | Max journeys                                                      |
+| Argument             | Type         | Default  | Description                                                                                                |
+| -------------------- | ------------ | -------- | ---------------------------------------------------------------------------------------------------------- |
+| `depart`             | string       | required | Stop name, address, place or favorite (`domicile`, `travail`)                                              |
+| `arrivee`            | string       | required | Stop name, address, place or favorite                                                                      |
+| `heure`              | string       | now      | Departure time, or arrival time if `arriverPar=true`                                                       |
+| `arriverPar`         | boolean      | `false`  | If `true`, `heure` is required and means the desired arrival time                                          |
+| `limite`             | integer 1–10 | `3`      | Max journeys                                                                                               |
+| `accessible`         | boolean      | `false`  | Prefer step-free / wheelchair-accessible journeys (`wheelchair=true` on Navitia)                           |
+| `correspondancesMax` | integer 0–4  | —        | Maximum number of transfers                                                                                |
+| `eviterBus`          | boolean      | `false`  | Remove journeys that include a bus leg                                                                     |
+| `velib`              | boolean      | `false`  | Add a top-level `velib` estimate (walk + bike + walk) with departure/arrival stations and live bikes/docks |
 
 ```json
-{ "depart": "Châtelet", "arrivee": "La Défense", "heure": "08:30", "limite": 2 }
+{ "depart": "Châtelet", "arrivee": "Opéra", "heure": "08:30", "accessible": true, "velib": true }
 ```
 
-Returns `depart`, `arrivee` (resolved names + coordinates), `heure`, `typeHeure` (`depart` | `arrivee`) and `itineraires[]`. When no journey exists, the tool returns an error with code `NO_JOURNEY`.
+Returns `depart`, `arrivee` (resolved names + coordinates), `heure`, `typeHeure` (`depart` | `arrivee`) and `itineraires[]`. Each journey has `alertes`: disruptions on the lines it uses (`ligne` + `perturbations` with `id`, `titre`, `gravite`). If the traffic feed is unavailable, journeys are still returned with `alertes: []` and `alertesIndisponibles: true`. When no journey exists, the tool returns an error with code `NO_JOURNEY`.
+
+With `velib=true`, the response also contains a top-level `velib` object: `disponible`, and when available `dureeEstimeeMinutes`, `marcheMinutes`, `veloMinutes`, `distanceVeloMetres`, `stationDepart` (nearest station with bikes within 800 m, plus live counts) and `stationArrivee` (free docks within 800 m). It is a quick estimate (straight-line distance × 1.25, walk 4.8 km/h, bike 15 km/h) to compare with transit for short trips. If no station is usable or the dataset is down, `velib` is `{ disponible: false, message }` and the transit itineraries are still returned.
+
+### `brief_trajet`
+
+One-call summary: best journey + disruption alerts on the lines it uses. Same arguments as `itineraire` except `limite`; works with favorites `domicile`/`travail` when `HOME_PLACE`/`WORK_PLACE` are set, and with `velib=true`.
+
+```json
+{ "depart": "domicile", "arrivee": "travail", "velib": true }
+```
+
+Returns `depart`, `arrivee`, `heure`, `typeHeure`, `itineraire` (single journey with `alertes` and `sections`), `alertes`, and `velib` when `velib=true`.
+
+### `derniers_departs`
+
+Last planned departure of the evening for each line and direction at a stop: “last RER A to La Défense”, “last metro”.
+
+| Argument    | Type         | Default                            | Description                                                  |
+| ----------- | ------------ | ---------------------------------- | ------------------------------------------------------------ |
+| `station`   | string       | required                           | Stop or station name                                         |
+| `ligne`     | string       | —                                  | Optional line filter (`M1`, `RER A`, `Bus 38`)               |
+| `direction` | string       | —                                  | Partial match on direction/destination                       |
+| `date`      | string       | today 20:00 Paris, or now if later | Start of the search; `YYYY-MM-DD` means 20:00 Paris that day |
+| `limite`    | integer 1–50 | `15`                               | Max last departures                                          |
+
+```json
+{ "station": "Châtelet", "ligne": "M1" }
+```
+
+Searches up to 8 hours from the start, capped at the next 05:00 Paris time (so the first trains of the next morning are excluded). Returns `arret`, `ligne` (if filtered), `debut`, `fin`, `derniersDeparts` sorted latest first (`ligne`, `direction`, `heure`, `heureTheorique`, `tempsReel`), and `message` when nothing is found.
+
+### `arrets_ligne`
+
+All stops served by a line, with IDs and coordinates.
+
+| Argument | Type   | Default  | Description                                   |
+| -------- | ------ | -------- | --------------------------------------------- |
+| `ligne`  | string | required | `M1`, `RER A`, `Bus 38`, `T3a`, `line:IDFM:…` |
+
+```json
+{ "ligne": "RER A" }
+```
+
+Returns `ligne` and `arrets[]` sorted by name (`id`, `nom`, `coordonnees`).
+
+### `departs_proches`
+
+Next real-time departures around a GPS position, across all modes.
+
+| Argument | Type                     | Default  | Description          |
+| -------- | ------------------------ | -------- | -------------------- |
+| `lat`    | number                   | required | WGS84 latitude       |
+| `lon`    | number                   | required | WGS84 longitude      |
+| `rayon`  | integer 50–1500 (metres) | `400`    | Search radius        |
+| `ligne`  | string                   | —        | Optional line filter |
+| `limite` | integer 1–30             | `8`      | Max departures       |
+
+```json
+{ "lat": 48.8584, "lon": 2.347, "rayon": 300, "limite": 6 }
+```
+
+Finds the 3 nearest stop areas from the IDFM open-data stop reference (no PRIM quota), queries each in real time, then returns `point`, `rayonMetres`, `arrets` (`id`, `nom`, `distanceMetres`) and `passages` merged and sorted by time, each tagged with its `arret` and distance.
+
+### `velib_proches`
+
+Nearby Vélib' Métropole stations with live availability (Paris open data, no PRIM quota).
+
+| Argument | Type                          | Default  | Description                                                                                |
+| -------- | ----------------------------- | -------- | ------------------------------------------------------------------------------------------ |
+| `lat`    | number                        | required | WGS84 latitude                                                                             |
+| `lon`    | number                        | required | WGS84 longitude                                                                            |
+| `rayon`  | integer 50–1500 (metres)      | `400`    | Search radius                                                                              |
+| `besoin` | `tous` \| `velos` \| `bornes` | `tous`   | All stations, stations where a bike can be taken, or stations where a bike can be returned |
+| `limite` | integer 1–30                  | `8`      | Max stations                                                                               |
+
+```json
+{ "lat": 48.8584, "lon": 2.347, "rayon": 300, "besoin": "velos" }
+```
+
+Returns `point`, `rayonMetres`, `besoin` and `stations` sorted by distance (`id`, `nom`, `coordonnees`, `distanceMetres`, `velosDisponibles`, `velosMecaniques`, `velosElectriques`, `bornesDisponibles`, `capacite`, `locationPossible`, `retourPossible`, `derniereMaj`).
 
 ## iOS Shortcut via REST
 

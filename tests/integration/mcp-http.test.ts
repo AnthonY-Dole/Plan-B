@@ -49,7 +49,7 @@ describe('route MCP Streamable HTTP (/mcp, sans état)', () => {
     expect(list.status).toBe(200);
     const listBody = (await list.json()) as RpcResponse<{ tools: Array<{ name: string }> }>;
     expect(listBody.result?.tools.map((tool) => tool.name)).toContain('prochains_passages');
-    expect(listBody.result?.tools).toHaveLength(6);
+    expect(listBody.result?.tools).toHaveLength(11);
 
     const call = await rpc(app, {
       jsonrpc: '2.0',

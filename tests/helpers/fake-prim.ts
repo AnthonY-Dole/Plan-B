@@ -25,9 +25,14 @@ export function createFakePrim(handlers: Record<string, PrimHandler>) {
     const rawUrl = input instanceof Request ? input.url : String(input);
     const url = new URL(rawUrl);
     const prefix = '/marketplace';
-    const rawPath = url.pathname.startsWith(prefix)
-      ? url.pathname.slice(prefix.length)
-      : url.pathname;
+    const rawPath =
+      url.hostname === 'data.iledefrance-mobilites.fr'
+        ? '/ods/arrets'
+        : url.hostname === 'opendata.paris.fr'
+          ? '/ods/velib'
+          : url.pathname.startsWith(prefix)
+            ? url.pathname.slice(prefix.length)
+            : url.pathname;
     const path = decodeURIComponent(rawPath);
     const headers = Object.fromEntries(new Headers(init?.headers).entries());
     const call: PrimCall = { path, params: url.searchParams, headers };
